@@ -1,0 +1,861 @@
+openapi: 3.1.0
+info:
+  title: ResolveFlow Internal Cross-Stack Contract
+  version: 1.0.0
+  description: |
+    Java 控制面（Spring Boot 3.5）与 Python 无状态 AI 计算面（FastAPI + LangGraph）之间的唯一接口契约。
+    所有 JSON 字段统一使用 camelCase；Java 反序列化 DTO 一律配置 `@JsonIgnoreProperties(ignoreUnknown = true)`。
+
+    ### 统一错误码与重试/降级契约
+    | HTTP 状态码 | 含义 | 控制面策略 |
+    |---|---|---|
+    | `400` / `401` / `403` | 参数缺失/内部 Token 无效/越权 | 不重试，直接记审计告警 |
+    | `422` | Schema 或业务校验失败 | **不重试**（防毒丸循环），记录失败并转人工兜底 |
+    | `429` / `502` / `504` | 上游 LLM 限流/网关异常/超时 | 异步 MQ 指数退避重试，超限进 DLQ |
+    | `503` | AI 服务不可用/熔断 | **业务优雅降级**：工单主链路零 500，进单分诊转人工池 |
+
+servers:
+  - url: http://localhost:8000
+    description: Python AI 计算面（Java -> Python）
+  - url: http://localhost:8080
+    description: Java 业务控制面内部只读端点（Python FastMCP -> Java）
+
+security:
+  - InternalTokenAuth: []
+
+tags:
+  - name: AI-Triage
+    description: 进单异步结构化分诊与相似工单召回
+  - name: AI-Diagnose
+    description: 工单流式 AI 辅助诊断与 HITL 审批恢复
+  - name: AI-Evolve
+    description: 结单知识自进化（价值门控、脱敏、SOP提炼、查重）
+  - name: AI-KB
+    description: 知识库父子分块与 Milvus 原子版本发布
+  - name: Internal-MCP
+    description: Java 暴露给 Python FastMCP 的只读业务数据源
+
+paths:
+  /healthz:
+    get:
+      summary: AI 计算面健康检查
+      operationId: healthCheck
+      security: []
+      responses:
+        "200":
+          description: 服务健康
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, dependencies]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok, degraded]
+                  dependencies:
+                    type: object
+                    additionalProperties:
+                      type: string
+
+  /v1/ai/triage:
+    post:
+      tags: [AI-Triage]
+      summary: 进单结构化分诊 + Top-3 相似工单召回
+      description: 由 Java MQ 消费者异步调用，单次超时 15s。
+      operationId: triageTicket
+      parameters:
+        - $ref: "#/components/parameters/TraceparentHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TriageRequest"
+      responses:
+        "200":
+          description: 分诊成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TriageResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableError"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailableError"
+        "504":
+          $ref: "#/components/responses/TimeoutError"
+
+  /v1/ai/diagnose/stream:
+    post:
+      tags: [AI-Diagnose]
+      summary: 工单 AI 流式辅助诊断（SSE）
+      description: |
+        Java SSE 网关携带权威 `aclContext` 与 `traceparent` 发起调用并透传给前端。
+        客户端断开时，Java 侧必须立即取消上游请求流以终止 LLM 推理。
+
+        ### SSE 事件类型（`event:` + JSON `data:`）
+        - `step`：`DiagnoseStepEvent`（阶段进度：acl_rag / mcp_tools / synthesize）
+        - `tool`：`DiagnoseToolEvent`（只读 MCP 工具调用摘要与耗时）
+        - `token`：`DiagnoseTokenEvent`（流式增量文本）
+        - `citation`：`DiagnoseCitationEvent`（`[S1]` 原文溯源依据与 ACL 标签）
+        - `interrupt`：`DiagnoseInterruptEvent`（触发高危动作 HITL 挂起，含 `threadId` 与待审批载荷）
+        - `done`：`DiagnoseDoneEvent`（最终汇总与 `AiMeta` Token 成本统计）
+        - `error`：`ErrorResponse`（流内错误）
+      operationId: diagnoseTicketStream
+      parameters:
+        - $ref: "#/components/parameters/TraceparentHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DiagnoseStreamRequest"
+      responses:
+        "200":
+          description: Server-Sent Events 流
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: 遵循标准 SSE 协议（event + data JSON）
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "422":
+          $ref: "#/components/responses/UnprocessableError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailableError"
+
+  /v1/ai/approvals/{threadId}/resume:
+    post:
+      tags: [AI-Diagnose]
+      summary: 恢复被 LangGraph interrupt() 挂起的诊断工作流
+      description: 仅由 Java 审批服务在 PostgreSQL 事务 AfterCommit 中回调；Python 内部强制使用 `Command(resume=...)`。
+      operationId: resumeApprovalWorkflow
+      parameters:
+        - $ref: "#/components/parameters/TraceparentHeader"
+        - name: threadId
+          in: path
+          required: true
+          description: LangGraph 会话线程 ID（对应 approval_ticket.langgraph_thread_id）
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApprovalResumeRequest"
+      responses:
+        "200":
+          description: 恢复执行成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalResumeResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/UnprocessableError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailableError"
+
+  /v1/ai/evolve/sop:
+    post:
+      tags: [AI-Evolve]
+      summary: 结单异步知识自进化（价值门控 + PII脱敏 + SOP提炼 + 向量查重）
+      description: 由 Java 结单 Outbox/MQ 消费者异步调用。
+      operationId: evolveSopFromTicket
+      parameters:
+        - $ref: "#/components/parameters/TraceparentHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EvolveSopRequest"
+      responses:
+        "200":
+          description: 提炼与查重完成
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvolveSopResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableError"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailableError"
+
+  /v1/ai/kb/publish:
+    post:
+      tags: [AI-KB]
+      summary: 发布/更新知识库条目版本到 Milvus
+      description: 执行父子分块、1024维 Dense + BM25 Sparse 写入新版本切片、原子切活 is_active 并异步清理旧版本。
+      operationId: publishKbArticle
+      parameters:
+        - $ref: "#/components/parameters/TraceparentHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KbPublishRequest"
+      responses:
+        "200":
+          description: 发布索引成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KbPublishResponse"
+        "422":
+          $ref: "#/components/responses/UnprocessableError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailableError"
+
+  /internal/mcp/customers/{customerId}/tickets:
+    get:
+      tags: [Internal-MCP]
+      summary: 只读查询客户近期历史工单（供 FastMCP 工具调用）
+      description: 严禁写操作；单次超时 3s；tenantId 由服务端上下文经 Header 注入，绝不暴露给 LLM。
+      operationId: mcpGetCustomerTickets
+      parameters:
+        - $ref: "#/components/parameters/TenantIdHeader"
+        - $ref: "#/components/parameters/TraceparentHeader"
+        - name: customerId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 5
+      responses:
+        "200":
+          description: 客户近期工单列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpCustomerTicketsResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /internal/mcp/customers/{customerId}/account:
+    get:
+      tags: [Internal-MCP]
+      summary: 只读查询客户账号与租户等级信息（供 FastMCP 工具调用）
+      operationId: mcpGetCustomerAccount
+      parameters:
+        - $ref: "#/components/parameters/TenantIdHeader"
+        - $ref: "#/components/parameters/TraceparentHeader"
+        - name: customerId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: 客户账号信息（已脱敏，不含密码等敏感字段）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpCustomerAccountResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /internal/mcp/services/health:
+    get:
+      tags: [Internal-MCP]
+      summary: 只读查询平台核心服务实时健康状态（供 FastMCP 工具调用）
+      operationId: mcpGetServicesHealth
+      parameters:
+        - $ref: "#/components/parameters/TenantIdHeader"
+        - $ref: "#/components/parameters/TraceparentHeader"
+        - name: serviceName
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 服务健康指标列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpServicesHealthResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+components:
+  securitySchemes:
+    InternalTokenAuth:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+
+  parameters:
+    TenantIdHeader:
+      name: X-Tenant-Id
+      in: header
+      required: true
+      description: 服务端注入的租户 ID
+      schema:
+        type: string
+        minLength: 1
+    TraceparentHeader:
+      name: traceparent
+      in: header
+      required: false
+      description: W3C Trace Context 跨语言链路追踪头
+      schema:
+        type: string
+
+  responses:
+    UnauthorizedError:
+      description: 内部认证失败
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFoundError:
+      description: 资源不存在
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    UnprocessableError:
+      description: 参数或契约校验失败（不可重试）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    UpstreamError:
+      description: 上游模型服务异常（异步链路可重试）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ServiceUnavailableError:
+      description: 服务暂不可用（触发控制面降级）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    TimeoutError:
+      description: 上游调用超时（异步链路可重试）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [errorCode, errorMessage, userMessage, retryable]
+      properties:
+        errorCode:
+          type: string
+          examples: [AI_VALIDATION_ERROR, AI_UPSTREAM_TIMEOUT, AI_SERVICE_UNAVAILABLE]
+        errorMessage:
+          type: string
+        userMessage:
+          type: string
+        traceId:
+          type: string
+        retryable:
+          type: boolean
+        details:
+          type: object
+          additionalProperties: true
+
+    AclContext:
+      type: object
+      description: 由 Java 控制面鉴权后计算的权威权限上下文，Python 仅信任该字段执行 Pre-filter
+      required: [tenantId, userId, role, skillGroupCodes, allowedAclTags]
+      properties:
+        tenantId:
+          type: string
+        userId:
+          type: integer
+          format: int64
+        role:
+          type: string
+          enum: [CUSTOMER, L1_AGENT, L2_EXPERT, ADMIN]
+        skillGroupCodes:
+          type: array
+          items:
+            type: string
+        allowedAclTags:
+          type: array
+          description: 允许命中的 Milvus acl_tags 白名单，如 ["PUBLIC", "GROUP:PAYMENT_BILLING"]
+          items:
+            type: string
+
+    AiMeta:
+      type: object
+      required: [modelName, promptTokens, completionTokens, totalTokens, latencyMs]
+      properties:
+        modelName:
+          type: string
+        promptTokens:
+          type: integer
+          minimum: 0
+        completionTokens:
+          type: integer
+          minimum: 0
+        totalTokens:
+          type: integer
+          minimum: 0
+        latencyMs:
+          type: integer
+          minimum: 0
+        traceId:
+          type: string
+
+    TriageRequest:
+      type: object
+      required: [tenantId, ticketId, ticketNo, title, description, availableSkillGroups]
+      properties:
+        tenantId:
+          type: string
+        ticketId:
+          type: integer
+          format: int64
+        ticketNo:
+          type: string
+        title:
+          type: string
+          maxLength: 200
+        description:
+          type: string
+        errorLog:
+          type: [string, "null"]
+        availableSkillGroups:
+          type: array
+          items:
+            type: string
+
+    SimilarTicketItem:
+      type: object
+      required: [articleId, title, score]
+      properties:
+        articleId:
+          type: integer
+          format: int64
+        sourceTicketId:
+          type: [integer, "null"]
+          format: int64
+        title:
+          type: string
+        score:
+          type: number
+        snippet:
+          type: string
+
+    TriageResponse:
+      type: object
+      required: [priority, skillGroupCode, summary, confidence, similarTickets, meta]
+      properties:
+        priority:
+          type: string
+          enum: [P0, P1, P2, P3]
+        skillGroupCode:
+          type: string
+        summary:
+          type: string
+        suspectedErrorCodes:
+          type: array
+          items:
+            type: string
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        similarTickets:
+          type: array
+          maxItems: 3
+          items:
+            $ref: "#/components/schemas/SimilarTicketItem"
+        meta:
+          $ref: "#/components/schemas/AiMeta"
+
+    TicketMessageItem:
+      type: object
+      required: [authorRole, visibility, content, createTime]
+      properties:
+        authorRole:
+          type: string
+        visibility:
+          type: string
+          enum: [PUBLIC, INTERNAL]
+        content:
+          type: string
+        createTime:
+          type: string
+          format: date-time
+
+    DiagnoseStreamRequest:
+      type: object
+      required: [ticketId, ticketNo, customerId, title, description, priority, aclContext]
+      properties:
+        threadId:
+          type: [string, "null"]
+          description: 可选会话线程 ID；为空时由 Python 生成并在 done/interrupt 中返回
+        ticketId:
+          type: integer
+          format: int64
+        ticketNo:
+          type: string
+        customerId:
+          type: integer
+          format: int64
+        title:
+          type: string
+        description:
+          type: string
+        errorLog:
+          type: [string, "null"]
+        priority:
+          type: string
+          enum: [P0, P1, P2, P3]
+        userQuestion:
+          type: [string, "null"]
+          description: 客服追加提问（首次诊断可为空）
+        recentComments:
+          type: array
+          items:
+            $ref: "#/components/schemas/TicketMessageItem"
+        aclContext:
+          $ref: "#/components/schemas/AclContext"
+
+    DiagnoseStepEvent:
+      type: object
+      required: [step, status, message]
+      properties:
+        step:
+          type: string
+          enum: [acl_rag, mcp_tools, synthesize, hitl_check]
+        status:
+          type: string
+          enum: [running, completed, skipped]
+        message:
+          type: string
+        latencyMs:
+          type: integer
+
+    DiagnoseToolEvent:
+      type: object
+      required: [toolName, status, summary, latencyMs]
+      properties:
+        toolName:
+          type: string
+        status:
+          type: string
+          enum: [success, failed]
+        summary:
+          type: string
+        latencyMs:
+          type: integer
+
+    DiagnoseTokenEvent:
+      type: object
+      required: [delta]
+      properties:
+        delta:
+          type: string
+
+    DiagnoseCitationEvent:
+      type: object
+      required: [refId, articleId, title, snippet, score, aclTags]
+      properties:
+        refId:
+          type: string
+          examples: [S1, S2]
+        articleId:
+          type: integer
+          format: int64
+        title:
+          type: string
+        snippet:
+          type: string
+        score:
+          type: number
+        aclTags:
+          type: array
+          items:
+            type: string
+
+    DiagnoseInterruptEvent:
+      type: object
+      required: [threadId, actionType, reason, actionPayload]
+      properties:
+        threadId:
+          type: string
+        actionType:
+          type: string
+          enum: [ESCALATE_P0, COMPENSATION, BATCH_CLOSE]
+        reason:
+          type: string
+        actionPayload:
+          type: object
+          additionalProperties: true
+
+    DiagnoseDoneEvent:
+      type: object
+      required: [threadId, interrupted, replyDraft, meta]
+      properties:
+        threadId:
+          type: string
+        interrupted:
+          type: boolean
+        replyDraft:
+          type: string
+        meta:
+          $ref: "#/components/schemas/AiMeta"
+
+    ApprovalResumeRequest:
+      type: object
+      required: [approvalTicketId, decision, approverId, aclContext]
+      properties:
+        approvalTicketId:
+          type: integer
+          format: int64
+        decision:
+          type: string
+          enum: [APPROVED, REJECTED]
+        approverId:
+          type: integer
+          format: int64
+        decisionComment:
+          type: [string, "null"]
+        aclContext:
+          $ref: "#/components/schemas/AclContext"
+
+    ApprovalResumeResponse:
+      type: object
+      required: [threadId, status, finalDiagnosis, replyDraft, meta]
+      properties:
+        threadId:
+          type: string
+        status:
+          type: string
+          enum: [COMPLETED, REJECTED_HANDLED]
+        finalDiagnosis:
+          type: string
+        replyDraft:
+          type: string
+        meta:
+          $ref: "#/components/schemas/AiMeta"
+
+    EvolveSopRequest:
+      type: object
+      required: [tenantId, ticketId, ticketNo, skillGroupCode, title, description, comments]
+      properties:
+        tenantId:
+          type: string
+        ticketId:
+          type: integer
+          format: int64
+        ticketNo:
+          type: string
+        skillGroupCode:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        errorLog:
+          type: [string, "null"]
+        comments:
+          type: array
+          items:
+            $ref: "#/components/schemas/TicketMessageItem"
+
+    StructuredSop:
+      type: object
+      required: [title, symptom, rootCause, troubleshootingSteps, resolution, errorCodes, suggestedAclTags]
+      properties:
+        title:
+          type: string
+        symptom:
+          type: string
+        rootCause:
+          type: string
+        troubleshootingSteps:
+          type: array
+          items:
+            type: string
+        resolution:
+          type: string
+        errorCodes:
+          type: array
+          items:
+            type: string
+        suggestedAclTags:
+          type: array
+          items:
+            type: string
+        piiRedactedCount:
+          type: integer
+          minimum: 0
+
+    EvolveSopResponse:
+      type: object
+      required: [worthSaving, gateReason, dedupAction, meta]
+      properties:
+        worthSaving:
+          type: boolean
+        gateReason:
+          type: string
+        dedupAction:
+          type: string
+          enum: [NEW, UPDATE, DUPLICATE, SKIPPED]
+        matchedArticleId:
+          type: [integer, "null"]
+          format: int64
+        similarityScore:
+          type: [number, "null"]
+        structuredSop:
+          oneOf:
+            - $ref: "#/components/schemas/StructuredSop"
+            - type: "null"
+        meta:
+          $ref: "#/components/schemas/AiMeta"
+
+    KbPublishRequest:
+      type: object
+      required: [tenantId, articleId, version, docType, title, contentMd, aclTags]
+      properties:
+        tenantId:
+          type: string
+        articleId:
+          type: integer
+          format: int64
+        version:
+          type: integer
+          minimum: 1
+        docType:
+          type: string
+          enum: [SOP_MANUAL, RESOLVED_TICKET]
+        title:
+          type: string
+        contentMd:
+          type: string
+        aclTags:
+          type: array
+          minItems: 1
+          items:
+            type: string
+        sourceTicketId:
+          type: [integer, "null"]
+          format: int64
+
+    KbPublishResponse:
+      type: object
+      required: [articleId, version, parentCount, childChunkCount, cleanedOldChunkCount, meta]
+      properties:
+        articleId:
+          type: integer
+          format: int64
+        version:
+          type: integer
+        parentCount:
+          type: integer
+        childChunkCount:
+          type: integer
+        cleanedOldChunkCount:
+          type: integer
+        meta:
+          $ref: "#/components/schemas/AiMeta"
+
+    McpCustomerTicketSummary:
+      type: object
+      required: [ticketId, ticketNo, title, status, priority, createTime]
+      properties:
+        ticketId:
+          type: integer
+          format: int64
+        ticketNo:
+          type: string
+        title:
+          type: string
+        status:
+          type: string
+        priority:
+          type: string
+        skillGroupCode:
+          type: [string, "null"]
+        createTime:
+          type: string
+          format: date-time
+
+    McpCustomerTicketsResponse:
+      type: object
+      required: [customerId, tickets]
+      properties:
+        customerId:
+          type: integer
+          format: int64
+        tickets:
+          type: array
+          items:
+            $ref: "#/components/schemas/McpCustomerTicketSummary"
+
+    McpCustomerAccountResponse:
+      type: object
+      required: [customerId, displayName, customerTier, status, openTicketCount]
+      properties:
+        customerId:
+          type: integer
+          format: int64
+        displayName:
+          type: string
+        customerTier:
+          type: string
+          enum: [STANDARD, VIP, ENTERPRISE]
+        status:
+          type: string
+        openTicketCount:
+          type: integer
+
+    ServiceHealthItem:
+      type: object
+      required: [serviceName, status, errorRatePercent, p99LatencyMs, updatedAt]
+      properties:
+        serviceName:
+          type: string
+        status:
+          type: string
+          enum: [HEALTHY, DEGRADED, OUTAGE]
+        errorRatePercent:
+          type: number
+        p99LatencyMs:
+          type: integer
+        incidentNote:
+          type: [string, "null"]
+        updatedAt:
+          type: string
+          format: date-time
+
+    McpServicesHealthResponse:
+      type: object
+      required: [services]
+      properties:
+        services:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServiceHealthItem"

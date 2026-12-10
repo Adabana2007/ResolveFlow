@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.resolveflow.mapper.UserSkillGroupMapper">
+
+    <resultMap id="SkillGroupResultMap" type="com.resolveflow.model.entity.SkillGroupDO">
+        <id column="id" property="id"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="group_code" property="groupCode"/>
+        <result column="group_name" property="groupName"/>
+        <result column="description" property="description"/>
+        <result column="status" property="status"/>
+        <result column="is_deleted" property="deleted"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <select id="listActiveSkillGroupsByUser" resultMap="SkillGroupResultMap">
+        SELECT
+            t2.id,
+            t2.tenant_id,
+            t2.group_code,
+            t2.group_name,
+            t2.description,
+            t2.status,
+            t2.is_deleted,
+            t2.create_time,
+            t2.update_time
+        FROM user_skill_group AS t1
+        INNER JOIN skill_group AS t2
+            ON t1.skill_group_id = t2.id
+           AND t1.tenant_id = t2.tenant_id
+        WHERE t1.tenant_id = #{tenantId}
+          AND t1.user_id = #{userId}
+          AND t2.is_deleted = FALSE
+          AND t2.status = 'ACTIVE'
+        ORDER BY t2.id ASC
+    </select>
+
+    <insert id="insertIgnoreConflict">
+        INSERT INTO user_skill_group (tenant_id, user_id, skill_group_id, create_time, update_time)
+        VALUES (#{tenantId}, #{userId}, #{skillGroupId}, #{now}, #{now})
+        ON CONFLICT (tenant_id, user_id, skill_group_id) DO NOTHING
+    </insert>
+
+</mapper>

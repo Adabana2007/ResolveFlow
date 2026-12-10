@@ -1,0 +1,178 @@
+[
+  {
+    "seedId": "TKT-HIST-001",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "PAYMENT_BILLING",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:PAYMENT_BILLING"],
+    "errorCodes": ["ERR_PAY_50402"],
+    "priority": "P1",
+    "title": "VIP 商户支付回调频繁报 ERR_PAY_50402 导致订单状态延迟 10 分钟",
+    "contentMd": "# 历史已解决工单：VIP 商户支付回调超时（ERR_PAY_50402）\n\n## 原始现象\n商户反馈大促高峰期约 8% 订单扣款后未及时回调，网关日志报 `ERR_PAY_50402`。\n\n## 根因定位\n商户回调接收端在同步返回 `200 OK` 前调用了内部开票服务，耗时达 6.2 秒触发平台 5 秒超时。\n\n## 最终方案\n引导商户改为接收回调后先验签落本地消息队列并立即返回 `200 OK`，异步处理开票；对已滞留的 14 笔订单执行幂等对账补单后全部恢复。"
+  },
+  {
+    "seedId": "TKT-HIST-002",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "PAYMENT_BILLING",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:PAYMENT_BILLING"],
+    "errorCodes": ["ERR_PAY_40901"],
+    "priority": "P2",
+    "title": "移动端弱网重试下单触发 ERR_PAY_40901 幂等键冲突",
+    "contentMd": "# 历史已解决工单：弱网重试触发 ERR_PAY_40901\n\n## 现象\n用户弱网环境勾选优惠券后点击重试提交，接口报 `ERR_PAY_40901`。\n\n## 根因与解法\nApp 端在购物车金额变化后未重新生成 `Idempotency-Key`。修复为金额或商品清单变化即刷新 UUID，验证通过。"
+  },
+  {
+    "seedId": "TKT-HIST-003",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "PAYMENT_BILLING",
+    "visibilityScope": "PUBLIC",
+    "aclTags": ["PUBLIC"],
+    "errorCodes": ["ERR_PAY_40203"],
+    "priority": "P3",
+    "title": "客户财务申请电子专票提示税号格式非法（ERR_PAY_40203）",
+    "contentMd": "# 历史已解决工单：电子专票税号格式非法（ERR_PAY_40203）\n\n## 现象\n粘贴税号申请开票反复失败。\n\n## 根因与解法\n税号末尾带有一个不可见全角空格，清理后 1 分钟内开票成功。"
+  },
+  {
+    "seedId": "TKT-HIST-004",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "PAYMENT_BILLING",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:PAYMENT_BILLING"],
+    "errorCodes": ["ERR_PAY_40018"],
+    "priority": "P2",
+    "title": "日元结算订单传入 1000.00 报错 ERR_PAY_40018",
+    "contentMd": "# 历史已解决工单：JPY 日元币种精度报错（ERR_PAY_40018）\n\n## 现象\n日本站客户结算失败。\n\n## 根因与解法\nJPY 为零小数币种，调用方按统一两位小数格式化导致校验拦截。改为按 ISO-4217 币种最小精度传整数后恢复正常。"
+  },
+  {
+    "seedId": "TKT-HIST-005",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "AUTH_ACCOUNT",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:AUTH_ACCOUNT"],
+    "errorCodes": ["ERR_AUTH_40101"],
+    "priority": "P1",
+    "title": "浏览器打开多个工作台标签页同时过期导致刷新令牌踢出登录",
+    "contentMd": "# 历史已解决工单：多标签页并发刷新 JWT 互踢（ERR_AUTH_40101）\n\n## 现象\n客服打开 3 个工单页签，每隔 2 小时全部被强制退出。\n\n## 根因与解法\n多页签并发触发 `/auth/refresh`，第一个刷新成功后旧 Refresh Token 失效导致后两个请求返回 401 清空登录态。前端通过 `BroadcastChannel` + 单飞锁统一刷新后彻底解决。"
+  },
+  {
+    "seedId": "TKT-HIST-006",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "AUTH_ACCOUNT",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:AUTH_ACCOUNT"],
+    "errorCodes": ["ERR_AUTH_40108"],
+    "priority": "P1",
+    "title": "灰度发布后部分旧客户端报 JWT Issuer 不匹配（ERR_AUTH_40108）",
+    "contentMd": "# 历史已解决工单：灰度发版后 JWT Issuer 校验失败（ERR_AUTH_40108）\n\n## 现象\n升级新网关后 15% 请求返回 401。\n\n## 根因与解法\n新网关配置 `JWT_ISSUER` 误带尾部斜杠，修正配置并滚动重启后 100% 恢复。"
+  },
+  {
+    "seedId": "TKT-HIST-007",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "AUTH_ACCOUNT",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:AUTH_ACCOUNT"],
+    "errorCodes": ["ERR_AUTH_40305"],
+    "priority": "P1",
+    "title": "企业租户更换 Okta 签名证书后全员 SSO 无法登录（ERR_AUTH_40305）",
+    "contentMd": "# 历史已解决工单：Okta 证书轮换导致全员 SSO 失败（ERR_AUTH_40305）\n\n## 现象\n周一早高峰租户全员 SAML 回调验签失败。\n\n## 根因与解法\n客户 IT 凌晨在 Okta 切换了新 X.509 证书但未同步至 ResolveFlow SSO 配置。上传新元数据 XML 后 2 分钟内恢复登录。"
+  },
+  {
+    "seedId": "TKT-HIST-008",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "AUTH_ACCOUNT",
+    "visibilityScope": "PUBLIC",
+    "aclTags": ["PUBLIC"],
+    "errorCodes": ["ERR_AUTH_42301"],
+    "priority": "P3",
+    "title": "新员工改密后旧密码自动填充触发 15 分钟账号锁定",
+    "contentMd": "# 历史已解决工单：密码管理器旧密码触发防爆破锁定（ERR_AUTH_42301）\n\n## 现象\n用户反馈登录提示账号锁定。\n\n## 根因与解法\n审计日志显示同一办公出口 IP 连续失败 5 次，确认非攻击后租户管理员协助解锁并更新浏览器保存密码。"
+  },
+  {
+    "seedId": "TKT-HIST-009",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "API_BACKEND",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:API_BACKEND"],
+    "errorCodes": ["ERR_API_50021"],
+    "priority": "P1",
+    "title": "MQ 重复消费触发 PostgreSQL 25P02 事务中止异常",
+    "contentMd": "# 历史已解决工单：幂等消费误 catch 唯一键引发 PG 25P02\n\n## 现象\n消费端日志大量报错 `current transaction is aborted, commands ignored until end of transaction block`。\n\n## 根因与解法\n消费逻辑在同一个事务里插入 `consumed_event` 后 catch `DuplicateKeyException` 并继续查表，触发 PostgreSQL 事务中止特性。改为 `INSERT ... ON CONFLICT (event_id, consumer_group) DO NOTHING` 判断影响行数后根治。"
+  },
+  {
+    "seedId": "TKT-HIST-010",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "API_BACKEND",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:API_BACKEND"],
+    "errorCodes": ["ERR_API_50409"],
+    "priority": "P2",
+    "title": "内网 Nginx 代理后 AI 诊断界面 60 秒空白然后断开（ERR_API_50409）",
+    "contentMd": "# 历史已解决工单：Nginx 缓冲导致 SSE 诊断 60s 断流\n\n## 现象\n本地直连正常，经测试环境 Nginx 转发后无打字机效果且 60 秒必断。\n\n## 根因与解法\nNginx 未关闭 `proxy_buffering` 且默认读超时 60s。增加 `proxy_buffering off` 与 `proxy_read_timeout 300s` 并加服务端 `X-Accel-Buffering: no` 后打字机输出实时流畅。"
+  },
+  {
+    "seedId": "TKT-HIST-011",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "API_BACKEND",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:API_BACKEND"],
+    "errorCodes": ["ERR_API_50014"],
+    "priority": "P0",
+    "title": "大促期间工单审批回调阻塞导致 HikariCP 连接池耗尽全站超时",
+    "contentMd": "# 历史已解决工单：事务内调 AI 回调导致连接池雪崩（ERR_API_50014）\n\n## 现象\n审批高峰期全站接口响应飙升至 30 秒并报 HikariPool 不可用。\n\n## 根因与解法\n原代码在 `@Transactional` 内同步调用 AI 恢复接口，单次耗时 8 秒直接占满 20 个数据库连接。重构为 `TransactionSynchronization.afterCommit` 异步回调并配独立有界线程池，连接池水位恢复至 < 15%。"
+  },
+  {
+    "seedId": "TKT-HIST-012",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "API_BACKEND",
+    "visibilityScope": "PUBLIC",
+    "aclTags": ["PUBLIC"],
+    "errorCodes": ["ERR_API_42901"],
+    "priority": "P2",
+    "title": "客户每分钟整点并发 200 个定时任务拉取工单触发 429 限流",
+    "contentMd": "# 历史已解决工单：整点轮询风暴触发 429 限流（ERR_API_42901）\n\n## 现象\n每小时整点 00 分大量同步脚本报 429。\n\n## 根因与解法\n标准版套餐限额 60 QPS，客户脚本无退避机制。引导改为增量游标拉取并增加随机分散延迟（0-30s）后零 429 报错。"
+  },
+  {
+    "seedId": "TKT-HIST-013",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "INFRA_DEPLOY",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:INFRA_DEPLOY"],
+    "errorCodes": ["ERR_INFRA_50311"],
+    "priority": "P1",
+    "title": "宿主机重启后 Milvus 检索报 collection not loaded（ERR_INFRA_50311）",
+    "contentMd": "# 历史已解决工单：重启后 Milvus 集合未加载（ERR_INFRA_50311）\n\n## 现象\n服务器维护重启后，RAG 检索接口全部报 `collection not loaded`。\n\n## 根因与解法\n启动脚本未等待 Milvus healthz 就绪也未主动执行 `load_collection`。在 `ai-service` 启动阶段补齐幂等 `load_collection` 检查后解决。"
+  },
+  {
+    "seedId": "TKT-HIST-014",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "INFRA_DEPLOY",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:INFRA_DEPLOY"],
+    "errorCodes": ["ERR_INFRA_50032"],
+    "priority": "P1",
+    "title": "测试环境误用 redis:7-alpine 导致 LangGraph HITL 挂起失败",
+    "contentMd": "# 历史已解决工单：裸 Redis 7 缺 RediSearch 报错（ERR_INFRA_50032）\n\n## 现象\n触发高危审批时报错 `unknown command FT.CREATE`。\n\n## 根因与解法\n切换为内置 RedisJSON + RediSearch 的 `redis:8.10.2` 后恢复正常。"
+  },
+  {
+    "seedId": "TKT-HIST-015",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "INFRA_DEPLOY",
+    "visibilityScope": "PUBLIC",
+    "aclTags": ["PUBLIC"],
+    "errorCodes": ["ERR_INFRA_50204"],
+    "priority": "P2",
+    "title": "Java 客户端调用 Webhook 报 PKIX path building failed（ERR_INFRA_50204）",
+    "contentMd": "# 历史已解决工单：Webhook TLS 中间证书缺失（ERR_INFRA_50204）\n\n## 现象\n浏览器访问正常，但 Java WebClient 握手报证书链错误。\n\n## 根因与解法\nNginx 仅部署了域名单证书，未合并中间证书。切换为 `fullchain.pem` 后握手通过。"
+  },
+  {
+    "seedId": "TKT-HIST-016",
+    "docType": "RESOLVED_TICKET",
+    "skillGroup": "INFRA_DEPLOY",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:INFRA_DEPLOY"],
+    "errorCodes": ["ERR_INFRA_50307"],
+    "priority": "P0",
+    "title": "压测期间后端容器 Exit 137 OOMKilled 重启",
+    "contentMd": "# 历史已解决工单：压测 OOM Exit 137 排查（ERR_INFRA_50307）\n\n## 现象\n200 并发压测 5 分钟后 Java 容器重启。\n\n## 根因与解法\n原容器限额 512m 且 JVM 未配置 `MaxRAMPercentage`，堆外内存叠加触发内核 OOM Killer。调整容器限额 1g + `-XX:MaxRAMPercentage=65.0` 后稳定通过 200 并发长稳压测。"
+  }
+]

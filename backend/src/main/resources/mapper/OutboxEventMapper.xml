@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.resolveflow.mapper.OutboxEventMapper">
+
+    <resultMap id="OutboxEventResultMap" type="com.resolveflow.model.entity.OutboxEventDO">
+        <id column="id" property="id"/>
+        <result column="event_id" property="eventId"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="aggregate_type" property="aggregateType"/>
+        <result column="aggregate_id" property="aggregateId"/>
+        <result column="event_type" property="eventType"/>
+        <result column="routing_key" property="routingKey"/>
+        <result column="payload" property="payload"
+                typeHandler="com.resolveflow.common.mybatis.PgJsonbTypeHandler"/>
+        <result column="trace_id" property="traceId"/>
+        <result column="status" property="status"/>
+        <result column="retry_count" property="retryCount"/>
+        <result column="next_retry_time" property="nextRetryTime"/>
+        <result column="last_error" property="lastError"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <select id="listDuePendingEvents" resultMap="OutboxEventResultMap">
+        SELECT
+            id, event_id, tenant_id, aggregate_type, aggregate_id,
+            event_type, routing_key, payload, trace_id, status,
+            retry_count, next_retry_time, last_error, create_time, update_time
+        FROM outbox_event
+        WHERE status = 'PENDING'
+          AND next_retry_time &lt;= #{now}
+        ORDER BY next_retry_time ASC
+        LIMIT #{limit}
+    </select>
+
+    <update id="markSent">
+        UPDATE outbox_event
+        SET status      = 'SENT',
+            last_error  = NULL,
+            update_time = #{now}
+        WHERE id = #{id}
+          AND status = 'PENDING'
+    </update>
+
+    <update id="markRetryOrFailed">
+        UPDATE outbox_event
+        SET status          = #{status},
+            retry_count     = #{retryCount},
+            next_retry_time = #{nextRetryTime},
+            last_error      = #{lastError},
+            update_time     = #{now}
+        WHERE id = #{id}
+          AND status = 'PENDING'
+    </update>
+
+</mapper>

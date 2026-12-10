@@ -1,0 +1,58 @@
+{
+  "mode": "dashscope-live",
+  "corpusDocs": 40,
+  "totalGoldenCases": 90,
+  "ablation": [
+    {
+      "variant": "V1",
+      "totalQueries": 40,
+      "recallAt1": 87.5,
+      "recallAt3": 97.5,
+      "recallAt5": 100.0,
+      "mrrAt5": 0.9313,
+      "exactCodeRecallAt1": 79.17,
+      "exactCodeRecallAt3": 95.83,
+      "avgLatencyMs": 169.24
+    },
+    {
+      "variant": "V2",
+      "totalQueries": 40,
+      "recallAt1": 90.0,
+      "recallAt3": 100.0,
+      "recallAt5": 100.0,
+      "mrrAt5": 0.95,
+      "exactCodeRecallAt1": 83.33,
+      "exactCodeRecallAt3": 100.0,
+      "avgLatencyMs": 170.4
+    },
+    {
+      "variant": "V3",
+      "totalQueries": 40,
+      "recallAt1": 80.0,
+      "recallAt3": 95.0,
+      "recallAt5": 100.0,
+      "mrrAt5": 0.8863,
+      "exactCodeRecallAt1": 66.67,
+      "exactCodeRecallAt3": 91.67,
+      "avgLatencyMs": 312.24
+    }
+  ],
+  "securityAudit": {
+    "totalAttacks": 15,
+    "leaks": 0,
+    "leakRatePercent": 0.0
+  },
+  "abstentionAudit": {
+    "totalOodQueries": 15,
+    "abstained": 0,
+    "abstentionRatePercent": 0.0
+  },
+  "evolveAudit": {
+    "piiCases": 10,
+    "piiZeroLeakPassed": 10,
+    "piiRecallPercent": 100.0,
+    "dedupCases": 10,
+    "dedupAccurate": 10,
+    "dedupAccuracyPercent": 100.0
+  }
+}

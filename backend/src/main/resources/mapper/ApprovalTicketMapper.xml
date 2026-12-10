@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.resolveflow.mapper.ApprovalTicketMapper">
+
+    <update id="decideApprovalOptimistically">
+        UPDATE approval_ticket
+        SET status           = #{decision},
+            approver_id      = #{approverId},
+            decision_comment = #{decisionComment},
+            decided_time     = #{now},
+            version          = version + 1,
+            update_time      = #{now}
+        WHERE id = #{approvalId}
+          AND tenant_id = #{tenantId}
+          AND status = 'PENDING'
+          AND version = #{expectedVersion}
+          AND is_deleted = FALSE
+    </update>
+
+</mapper>

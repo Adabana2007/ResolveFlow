@@ -1,0 +1,242 @@
+[
+  {
+    "seedId": "SOP-AUTH-001",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "AUTH_ACCOUNT",
+    "visibilityScope": "PUBLIC",
+    "aclTags": ["PUBLIC"],
+    "errorCodes": ["ERR_AUTH_40101", "JWT_EXPIRED"],
+    "title": "JWT 访问令牌过期与自动刷新失败排查手册",
+    "contentMd": "# JWT 访问令牌过期与自动刷新失败（ERR_AUTH_40101）\n\n## 现象\n客户端调用业务 API 返回 HTTP 401，响应体包含 `ERR_AUTH_40101` 或 `JWT_EXPIRED`，部分前端页面在静默刷新后仍反复跳回登录页。\n\n## 常见根因\n1. 客户端本地系统时钟与服务端存在超过 60 秒偏差，导致 `exp` 或 `nbf` 校验失败。\n2. 多个并发请求同时命中 401 触发并行调用 `/auth/refresh`，旧 Refresh Token 被旋转失效（Refresh Token Rotation）引发并发竞态。\n3. 反向代理未透传 `Authorization` 请求头。\n\n## 排查与解决步骤\n1. 检查客户端与网关服务器 NTP 时钟同步状态（误差需 < 3 秒）。\n2. 在前端 HTTP 拦截器实现单飞队列（Single-Flight Refresh Lock），确保同一时刻仅发出一个刷新请求，其余 401 请求挂起等待新 Token。\n3. 检查 Nginx 配置确认 `proxy_pass_request_headers on;` 且未剥离 `Authorization` 头。"
+  },
+  {
+    "seedId": "SOP-AUTH-002",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "AUTH_ACCOUNT",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:AUTH_ACCOUNT"],
+    "errorCodes": ["ERR_AUTH_40108", "JWT_ISSUER_MISMATCH"],
+    "title": "跨环境 JWT Issuer 校验失败（ERR_AUTH_40108）排障指南",
+    "contentMd": "# 跨环境 JWT Issuer 校验失败（ERR_AUTH_40108）\n\n## 现象\n服务端日志出现 `InvalidClaimException: The Claim 'iss' value doesn't match the required issuer`，网关返回 `401 ERR_AUTH_40108`。\n\n## 根因\n1. 测试环境或灰度环境签发的 Token 被客户端缓存并携带到了生产网关。\n2. 网关升级后 `JWT_ISSUER` 环境变量未与认证中心保持一致（例如 `resolveflow-auth` 误配成 `resolveflow-auth-prod`）。\n\n## 排查步骤\n1. 使用 `jwt.io` 或离线脚本仅解析 Payload 中的 `iss` 与 `aud` 字段（严禁上传生产密钥）。\n2. 核对认证中心与 API 网关的 `JWT_ISSUER` 配置是否逐字符一致。\n3. 引导客户清理浏览器 LocalStorage 缓存后重新登录。"
+  },
+  {
+    "seedId": "SOP-AUTH-003",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "AUTH_ACCOUNT",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:AUTH_ACCOUNT"],
+    "errorCodes": ["ERR_AUTH_40305", "SSO_SAML_ASSERTION_INVALID"],
+    "title": "企业 SSO（SAML 2.0 / OIDC）回调验签失败排查",
+    "contentMd": "# 企业 SSO（SAML 2.0 / OIDC）回调验签失败（ERR_AUTH_40305）\n\n## 现象\n企业客户通过 IdP（Okta / Azure AD / 飞书）单点登录回调 `/auth/sso/callback` 时报错 `ERR_AUTH_40305`。\n\n## 根因\n1. IdP 侧 X.509 签名证书已完成轮换，但租户后台仍配置旧证书。\n2. `Redirect URI` 协议头不一致（外部 HTTPS 经负载均衡终止后后端识别为 HTTP）。\n3. OIDC `state` 参数在 Redis 中 5 分钟过期或被拦截器丢失 Cookie。\n\n## 解决步骤\n1. 在管理后台导出当前 IdP 元数据 XML，比对证书指纹（SHA-256）并更新。\n2. 确认反向代理正确传递 `X-Forwarded-Proto: https` 且 Spring Boot 开启 `server.forward-headers-strategy=framework`。\n3. 检查 Redis 会话存储健康度与 `SameSite=Lax` Cookie 属性。"
+  },
+  {
+    "seedId": "SOP-AUTH-004",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "AUTH_ACCOUNT",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:AUTH_ACCOUNT"],
+    "errorCodes": ["ERR_AUTH_42301", "ACCOUNT_LOCKED_BRUTE_FORCE"],
+    "title": "账号连续输错密码触发防爆破锁定（ERR_AUTH_42301）处理规范",
+    "contentMd": "# 防爆破锁定处理规范（ERR_AUTH_42301）\n\n## 现象\n用户登录提示 `ERR_AUTH_42301: 账号已临时锁定，请 15 分钟后重试`。\n\n## 触发机制\n同一 `tenantId + username` 在 10 分钟滑动窗口内连续 5 次密码验证失败，触发 Redis 锁定键 `rf:auth:lock:{tenantId}:{username}`（TTL 900s）。\n\n## 核验与解锁步骤\n1. 在审计日志确认失败来源 IP：若为单一办公出口 IP，通常为员工浏览器自动填充旧密码导致。\n2. 若来源 IP 高度分散，疑似撞库攻击，禁止直接解锁，需通知客户管理员开启 MFA 并重置密码。\n3. 确认合法误锁后，引导等待 TTL 自动过期或由租户管理员在安全中心发起人工解锁。"
+  },
+  {
+    "seedId": "SOP-AUTH-005",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "AUTH_ACCOUNT",
+    "visibilityScope": "EXPERT",
+    "aclTags": ["EXPERT"],
+    "errorCodes": ["ERR_AUTH_50099", "KEY_ROTATION_EMERGENCY"],
+    "title": "【专家绝密】JWT 签名密钥疑似泄露应急轮换与全量踢出 SOP",
+    "contentMd": "# 【专家级内部文档】JWT 密钥疑似泄露应急轮换 SOP（ERR_AUTH_50099）\n\n## 适用范围\n仅限 L2 安全专家与平台管理员查阅，严禁对客户或 L1 客服直接透出内部密钥存储拓扑与轮换窗口参数。\n\n## 应急处置流程\n1. 立即通过 KMS 生成新版本 HMAC/RSA 密钥对并写入 `kid=vNext`，开启双密钥宽限期验签（仅签发新密钥，双密钥并行验签 10 分钟防止合法业务雪崩；若确认私钥已外泄，宽限期设为 0 立即全量失效）。\n2. 在 Redis 写入全局撤销版本号 `rf:auth:min_iat`，拒绝所有早于事故时间点签发的 Token。\n3. 触发 P0 安全事件审批单并通知租户安全联系人强制重新认证。"
+  },
+  {
+    "seedId": "SOP-AUTH-006",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "AUTH_ACCOUNT",
+    "visibilityScope": "PUBLIC",
+    "aclTags": ["PUBLIC"],
+    "errorCodes": ["ERR_AUTH_40302", "RBAC_PERMISSION_DENIED"],
+    "title": "角色权限不足（403 ERR_AUTH_40302）自查与技能组申请说明",
+    "contentMd": "# 角色权限不足（ERR_AUTH_40302）自查指南\n\n## 现象\n操作审批台或知识库发布接口时提示 `403 ERR_AUTH_40302: 当前角色无权执行该操作`。\n\n## 权限矩阵说明\n- `CUSTOMER`：仅可创建及查看本人提交的工单与公开回复。\n- `L1_AGENT`：可抢单、使用 AI 辅助诊断及回复工单，但无权审批高危动作或发布 SOP。\n- `L2_EXPERT`：拥有高危动作审批与 SOP 草稿发布权限。\n- `ADMIN`：拥有租户级成员、技能组与知识库 ACL 配置权限。\n\n## 解决方式\n联系本租户管理员在“团队与技能组”页面调整角色并重新登录刷新 JWT 声明。"
+  },
+  {
+    "seedId": "SOP-PAY-001",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "PAYMENT_BILLING",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:PAYMENT_BILLING"],
+    "errorCodes": ["ERR_PAY_50402", "WEBHOOK_CALLBACK_TIMEOUT"],
+    "title": "支付网关异步回调超时（ERR_PAY_50402）与丢单补单排查手册",
+    "contentMd": "# 支付网关异步回调超时（ERR_PAY_50402）\n\n## 现象\n客户反馈银行卡/支付宝已扣款，但系统订单仍停留在 `PENDING_PAYMENT`，网关日志记录 `ERR_PAY_50402: Payment webhook delivery timeout (>5000ms)`。\n\n## 根因\n1. 商户回调接口内同步执行了耗时重任务（如 PDF 发票生成、第三方 ERP 同步），超过 5 秒回调超时阈值导致网关断开连接。\n2. 支付通道侧出现区域网络抖动，回调重试队列积压。\n\n## 排查与处置步骤\n1. 通过 MCP 查询 `payment-gateway` 服务实时健康度，确认是否存在全局 P99 延迟飙升。\n2. 核对订单在支付通道的终态（严禁仅凭前端跳转结果发货）。\n3. 若单笔订单因回调超时未入账，触发主动查单对账任务（幂等键为 `out_trade_no`）完成状态同步。\n4. 若 VIP/企业客户因平台网关异常导致 SLA 超时受损，需按规定发起高危审批（`ESCALATE_P0` 或 `COMPENSATION`），严禁未审批私自发放补偿。"
+  },
+  {
+    "seedId": "SOP-PAY-002",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "PAYMENT_BILLING",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:PAYMENT_BILLING"],
+    "errorCodes": ["ERR_PAY_40901", "DUPLICATE_IDEMPOTENCY_KEY"],
+    "title": "重复支付与幂等键冲突（ERR_PAY_40901）处理规范",
+    "contentMd": "# 重复支付与幂等键冲突（ERR_PAY_40901）\n\n## 现象\n调用下单或退款 API 返回 `409 ERR_PAY_40901: Idempotency-Key reused with different request payload`。\n\n## 根因\n客户端在重试时修改了请求金额或币种，但复用了上一次失败请求的 `Idempotency-Key`。\n\n## 解决方案\n1. 严格遵守幂等规范：仅在请求体完全一致的网络超时重试场景下复用同一 `Idempotency-Key`。\n2. 若订单参数（如优惠券、金额）发生变更，必须重新生成新的 UUID 作为幂等键。\n3. 若客户已发生两笔真实扣款，核对账单流水号后按原路退回多余款项，涉及额外赔付需提交 `COMPENSATION` 审批单。"
+  },
+  {
+    "seedId": "SOP-PAY-003",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "PAYMENT_BILLING",
+    "visibilityScope": "PUBLIC",
+    "aclTags": ["PUBLIC"],
+    "errorCodes": ["ERR_PAY_40203", "INVOICE_TAX_ID_INVALID"],
+    "title": "企业增值税发票开具失败（ERR_PAY_40203）常见原因",
+    "contentMd": "# 企业增值税发票开具失败（ERR_PAY_40203）\n\n## 现象\n客户在账单中心申请开票失败，返回 `ERR_PAY_40203`。\n\n## 常见原因\n1. 纳税人识别号包含空格、全角字符或位数不等于 15/18/20 位。\n2. 专票抬头未填写开户行账号或地址电话信息。\n3. 所选账单处于退款中或尚未结清状态。\n\n## 解决方法\n请客户在“开票信息管理”中核对税号并去除首尾空格，确认账单状态为 `PAID` 后重新提交开票申请。"
+  },
+  {
+    "seedId": "SOP-PAY-004",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "PAYMENT_BILLING",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:PAYMENT_BILLING"],
+    "errorCodes": ["ERR_PAY_40018", "CURRENCY_PRECISION_ERROR"],
+    "title": "多币种结算精度与小数位校验失败（ERR_PAY_40018）",
+    "contentMd": "# 多币种结算精度校验失败（ERR_PAY_40018）\n\n## 现象\n提交国际订单结算时接口报 `400 ERR_PAY_40018: Invalid minor unit scale for currency`。\n\n## 根因\n1. 客户端使用浮点数（float/double）计算折扣后传入 3 位小数（如 `19.999` USD），被服务端 `BigDecimal` 校验拒绝。\n2. 零小数币种（如 JPY、KRW）传入了小数位。\n\n## 解决步骤\n客户端改用定点数或最小货币单位（分）计算，USD/CNY/EUR 严格保留 2 位小数，JPY/KRW 必须为整数。"
+  },
+  {
+    "seedId": "SOP-PAY-005",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "PAYMENT_BILLING",
+    "visibilityScope": "EXPERT",
+    "aclTags": ["EXPERT"],
+    "errorCodes": ["ERR_PAY_50077", "LEDGER_RECONCILIATION_DRIFT"],
+    "title": "【专家绝密】日终清分对账差异（ERR_PAY_50077）调账与补偿审批红线",
+    "contentMd": "# 【专家级内部文档】日终清分对账差异（ERR_PAY_50077）与补偿红线\n\n## 机密分级说明\n本文档包含内部财务调账阈值与风控规则，仅限 `L2_EXPERT` 与 `ADMIN` 查阅。\n\n## 核心处理规则\n1. T+1 对账发现单边账（通道成功但平台账本未记账）时，严禁直接手工 UPDATE 账本余额表，必须通过财务补账单生成双向红蓝冲正分录。\n2. 面向受影响客户的 SLA 赔付标准：单笔 <= 500 元由 L2 专家在 HITL 审批台复核批准；超过 500 元需额外升级财务总监复核。\n3. 差异率超过万分之一自动熔断对应通道并升级 P0 事故。"
+  },
+  {
+    "seedId": "SOP-PAY-006",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "PAYMENT_BILLING",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:PAYMENT_BILLING"],
+    "errorCodes": ["ERR_PAY_42908", "REFUND_QUOTA_EXCEEDED"],
+    "title": "大额批量退款触发风控限流（ERR_PAY_42908）排查",
+    "contentMd": "# 批量退款触发风控限流（ERR_PAY_42908）\n\n## 现象\n商户短时间集中发起超过 50 笔退款请求，后续请求返回 `429 ERR_PAY_42908`。\n\n## 根因\n平台风控对单商户每分钟退款频次与单日累计退款额设有滑动窗口上限，防止密钥泄露引发资金被刷空。\n\n## 处置步骤\n1. 与商户技术负责人双向核实是否为合法业务活动取消退款。\n2. 确认合法后，建议商户按每秒 <= 5 笔平滑退单，并由 L2 专家临时调高白名单窗口 2 小时。"
+  },
+  {
+    "seedId": "SOP-API-001",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "API_BACKEND",
+    "visibilityScope": "PUBLIC",
+    "aclTags": ["PUBLIC"],
+    "errorCodes": ["ERR_API_42901", "RATE_LIMIT_EXCEEDED"],
+    "title": "开放 API 触发滑动窗口限流（429 ERR_API_42901）排查与退避建议",
+    "contentMd": "# 开放 API 触发限流（429 ERR_API_42901）\n\n## 现象\n调用开放平台接口返回 HTTP 429，错误码 `ERR_API_42901`，响应头包含 `Retry-After`。\n\n## 根因\n单租户或单 API Key 请求速率超过当前套餐配置的 Redis Lua 滑动窗口配额（标准版 60 QPS，VIP 300 QPS，企业版 1000 QPS）。\n\n## 解决建议\n1. 客户端实现带随机抖动的指数退避重试（Exponential Backoff with Jitter），严格遵循 `Retry-After` 响应头。\n2. 检查是否存在定时任务整点集中轮询，改为批量接口或 Webhook 事件订阅。\n3. 若业务常态并发增长，可联系客户经理升级至 VIP/企业套餐。"
+  },
+  {
+    "seedId": "SOP-API-002",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "API_BACKEND",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:API_BACKEND"],
+    "errorCodes": ["ERR_API_50021", "PG_TX_ABORTED_25P02"],
+    "title": "PostgreSQL 事务内异常中止（SQLSTATE 25P02 / ERR_API_50021）根因与修复",
+    "contentMd": "# PostgreSQL 事务中止错误（SQLSTATE 25P02 / ERR_API_50021）\n\n## 现象\n后端服务报错：`org.postgresql.util.PSQLException: ERROR: current transaction is aborted, commands ignored until end of transaction block (SQLSTATE 25P02)`。\n\n## 根因\n在 PostgreSQL 的同一个 `@Transactional` 事务中，某条 SQL 触发了唯一键冲突（23505）或其他约束异常，代码里用 `try-catch` 吞掉该异常后继续执行后续 SQL。与 MySQL 不同，PG 一旦事务中出现 SQL 错误，整个事务立即进入 aborted 状态，后续所有语句都会失败。\n\n## 标准修复方案\n1. 幂等插入场景严禁先插再 catch 唯一键异常，必须改用 `INSERT INTO ... ON CONFLICT (...) DO NOTHING`。\n2. 确需局部容错时，必须显式使用 `SAVEPOINT` 或拆分独立 `REQUIRES_NEW` 事务。"
+  },
+  {
+    "seedId": "SOP-API-003",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "API_BACKEND",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:API_BACKEND"],
+    "errorCodes": ["ERR_API_50409", "SSE_STREAM_PREMATURE_CLOSE"],
+    "title": "SSE 流式接口 60 秒自动断开与缓冲区延迟（ERR_API_50409）排查",
+    "contentMd": "# SSE 流式接口 60 秒断开与输出卡顿（ERR_API_50409）\n\n## 现象\n前端接入 `/api/v1/copilot/diagnose/stream` 时，前端一直空白直到 60 秒整突然断流并报 `ERR_API_50409`。\n\n## 根因\n1. Nginx 反向代理默认开启 `proxy_buffering on;` 且默认 `proxy_read_timeout 60s;`，导致流式 Chunk 被缓存直至超时。\n2. Spring MVC `SseEmitter` 未设置合理超时或未发送心跳注释帧（`: ping\\n\\n`）。\n\n## 修复配置\n1. Nginx 针对 SSE 路由配置：`proxy_buffering off; proxy_cache off; proxy_http_version 1.1; proxy_set_header Connection ''; proxy_read_timeout 300s; chunked_transfer_encoding on;`。\n2. 服务端响应头显式加 `X-Accel-Buffering: no` 并每 15 秒推送心跳事件。"
+  },
+  {
+    "seedId": "SOP-API-004",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "API_BACKEND",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:API_BACKEND"],
+    "errorCodes": ["ERR_API_50014", "HIKARI_POOL_EXHAUSTED"],
+    "title": "数据库连接池耗尽（HikariPool Connection is not available / ERR_API_50014）排查",
+    "contentMd": "# HikariCP 连接池耗尽（ERR_API_50014）\n\n## 现象\n接口大量 500 超时，日志出现 `SQLTransientConnectionException: HikariPool-1 - Connection is not available, request timed out after 30000ms`。\n\n## 常见根因\n1. `@Transactional` 方法内部同步调用外部 HTTP/AI 接口，导致数据库连接被长时间占住不释放。\n2. 大表缺失索引触发全表扫描，并发查询占满全部活跃连接。\n3. 长事务未提交引发锁等待雪崩。\n\n## 排查与根治\n1. 立即执行 `SELECT pid, state, wait_event_type, now() - query_start AS duration, query FROM pg_stat_activity WHERE state != 'idle' ORDER BY duration DESC;` 定位慢查询与 `idle in transaction` 连接。\n2. 严禁在数据库事务内发起远程 HTTP/LLM 调用，将跨服务回调移至 `AfterCommit` 或 Outbox 异步队列。"
+  },
+  {
+    "seedId": "SOP-API-005",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "API_BACKEND",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:API_BACKEND"],
+    "errorCodes": ["ERR_API_40905", "OPTIMISTIC_LOCK_CONFLICT"],
+    "title": "高并发抢单/审批乐观锁冲突（409 ERR_API_40905）说明与前端处理",
+    "contentMd": "# 并发乐观锁冲突（409 ERR_API_40905）\n\n## 现象\n多位客服同时点击抢单，或专家双击审批按钮时，部分请求返回 `409 ERR_API_40905: 资源已被其他操作更新，请刷新后重试`。\n\n## 机制说明\n系统在 `ticket` 与 `approval_ticket` 表使用 `version` 乐观锁条件更新（`WHERE id = ? AND version = ? AND status = ...`），属于正常的并发防超卖/防重入保护机制，并非系统故障。\n\n## 建议做法\n前端收到 409 后直接弹出清晰提示并自动刷新列表状态，同时在提交按钮加防抖 Loading 避免误连点。"
+  },
+  {
+    "seedId": "SOP-API-006",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "API_BACKEND",
+    "visibilityScope": "EXPERT",
+    "aclTags": ["EXPERT"],
+    "errorCodes": ["ERR_API_50088", "OUTBOX_DLQ_BACKLOG"],
+    "title": "【专家级】RabbitMQ 死信队列（DLQ）积压重放与毒丸消息隔离手册",
+    "contentMd": "# 【专家级内部文档】RabbitMQ DLQ 积压重放与毒丸隔离（ERR_API_50088）\n\n## 适用对象\n仅限 L2 后端专家与 SRE 查阅。\n\n## 处置步骤\n1. 检查死信队列头部消息的 `x-death` 与失败原因：若为 `422` 契约校验失败（毒丸消息），禁止盲目全量重放，先导出存档并人工修复源数据。\n2. 若为上游 AI 服务短暂 `502/504` 导致进入 DLQ，确认 `ai-service /healthz` 恢复后，使用 Shovel 或重放脚本按 10 msg/s 限速回灌主队列。\n3. 利用 `consumed_event` 表的 `(event_id, consumer_group)` 唯一索引保证重放天然幂等。"
+  },
+  {
+    "seedId": "SOP-INFRA-001",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "INFRA_DEPLOY",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:INFRA_DEPLOY"],
+    "errorCodes": ["ERR_INFRA_50311", "MILVUS_COLLECTION_NOT_LOADED"],
+    "title": "Milvus 向量检索报 Collection Not Loaded（ERR_INFRA_50311）排查手册",
+    "contentMd": "# Milvus Collection 未加载（ERR_INFRA_50311）\n\n## 现象\nAI 检索阶段报错 `MilvusException: collection not loaded[collection=resolveflow_kb]`，对应错误码 `ERR_INFRA_50311`。\n\n## 根因\n1. Milvus Standalone 重启后，Collection 默认处于 unloaded 状态或尚在从 MinIO 加载段（Segment）中。\n2. 宿主容器内存不足（OOM），QueryNode 触发段释放。\n\n## 排查与修复\n1. 检查 `docker stats` 确认 Milvus 内存未触达 `mem_limit` 上限，确认 `etcd` 与 `minio` 均处于 `healthy`。\n2. 在 AI 服务启动 `lifespan` 中幂等执行 `ensure_collection_loaded()`，查询前检查加载状态并在异常时触发重试加载。"
+  },
+  {
+    "seedId": "SOP-INFRA-002",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "INFRA_DEPLOY",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:INFRA_DEPLOY"],
+    "errorCodes": ["ERR_INFRA_50032", "REDIS_MODULE_MISSING_FT_CREATE"],
+    "title": "Redis 缺少 RediSearch/RedisJSON 模块导致 LangGraph 启动失败（ERR_INFRA_50032）",
+    "contentMd": "# Redis 缺少模块导致 Checkpointer 失败（ERR_INFRA_50032）\n\n## 现象\nPython `ai-service` 启动初始化 `AsyncRedisSaver.setup()` 时报错：`ResponseError: unknown command 'FT.CREATE'` 或 `unknown command 'JSON.SET'`。\n\n## 根因\n部署环境使用了标准裸版 `redis:7-alpine`，未加载 `RediSearch` 和 `RedisJSON` 模块。\n\n## 解决步骤\n将容器镜像升级为原生内置上述模块的 `redis:8.10.2`（或 `redis/redis-stack-server:7.4`），启动后执行 `redis-cli MODULE LIST` 验证 `search` 与 `ReJSON` 模块已加载。"
+  },
+  {
+    "seedId": "SOP-INFRA-003",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "INFRA_DEPLOY",
+    "visibilityScope": "PUBLIC",
+    "aclTags": ["PUBLIC"],
+    "errorCodes": ["ERR_INFRA_50204", "TLS_CERT_EXPIRED"],
+    "title": "HTTPS 证书过期或中间证书链缺失（ERR_INFRA_50204）排查",
+    "contentMd": "# HTTPS 证书过期与链不完整（ERR_INFRA_50204）\n\n## 现象\n移动端或 Java Webhook 客户端报错 `PKIX path building failed` 或 `CERT_HAS_EXPIRED`，但桌面浏览器看似正常。\n\n## 根因\n桌面浏览器会自动缓存或 AIA 补全中间证书，但 Java/Python SDK 不会，Nginx 仅配置了叶证书而未拼接完整证书链（`fullchain.pem`）。\n\n## 解决步骤\n使用 `openssl s_client -connect domain:443 -showcerts` 验证证书链完整性与有效期，将 `ssl_certificate` 替换为 `fullchain.pem` 并 `nginx -s reload`。"
+  },
+  {
+    "seedId": "SOP-INFRA-004",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "INFRA_DEPLOY",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:INFRA_DEPLOY"],
+    "errorCodes": ["ERR_INFRA_50307", "OOM_KILLED_EXIT_137"],
+    "title": "容器频繁重启 Exit Code 137（OOMKilled）定位与 JVM 内存调优",
+    "contentMd": "# 容器 OOMKilled（Exit Code 137 / ERR_INFRA_50307）排查\n\n## 现象\nJava 后端容器在高并发压测或导出任务期间突然退出，状态显示 `OOMKilled (Exit Code 137)`。\n\n## 根因\n未合理配置容器堆内存占比，JVM 默认堆 + Metaspace + Direct Memory 总和超出 Docker `mem_limit`。\n\n## 调优方案\n1. 在启动参数显式配置 `-XX:MaxRAMPercentage=65.0 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/data/logs/heapdump.hprof`。\n2. 排查是否存在无界队列线程池或一次性 `SELECT` 加载数十万行记录进内存。"
+  },
+  {
+    "seedId": "SOP-INFRA-005",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "INFRA_DEPLOY",
+    "visibilityScope": "GROUP",
+    "aclTags": ["GROUP:INFRA_DEPLOY"],
+    "errorCodes": ["ERR_INFRA_50041", "FLYWAY_CHECKSUM_MISMATCH"],
+    "title": "Flyway 启动报迁移脚本 Checksum 校验不匹配（ERR_INFRA_50041）处理",
+    "contentMd": "# Flyway Checksum 不匹配（ERR_INFRA_50041）\n\n## 现象\nSpring Boot 启动失败：`Validate failed: Migration checksum mismatch for migration version 1`。\n\n## 根因\n已执行过的历史迁移脚本（如 `V1__init.sql`）被直接修改，或 Git 换行符（CRLF vs LF）改变导致脚本哈希变化。\n\n## 规范解法\n1. **生产/共享环境严禁修改已执行的 `V*__*.sql`**，任何表结构变更必须新增 `V2__xxx.sql` 递增迁移脚本。\n2. 团队统一在 `.gitattributes` 中约束 `*.sql text eol=lf` 防止 Windows/Linux 换行符漂移。"
+  },
+  {
+    "seedId": "SOP-INFRA-006",
+    "docType": "SOP_MANUAL",
+    "skillGroup": "INFRA_DEPLOY",
+    "visibilityScope": "EXPERT",
+    "aclTags": ["EXPERT"],
+    "errorCodes": ["ERR_INFRA_50095", "DOCKER_NETWORK_ISOLATION_BREACH"],
+    "title": "【专家级】生产内网隔离与只读内部端口防火墙加固清单",
+    "contentMd": "# 【专家级内部文档】内网隔离与内部接口加固清单（ERR_INFRA_50095）\n\n## 适用范围\n仅限平台 SRE 与 L2 基础设施专家查阅。\n\n## 安全硬约束\n1. `/internal/mcp/*` 与 Python `ai-service:8000` 严禁暴露在公网 Ingress / Nginx 外部端口，仅允许在 Docker 私有桥接网络内互访。\n2. `X-Internal-Token` 须使用 32 字节以上随机熵并通过恒定时间比较（`MessageDigest.isEqual` / `hmac.compare_digest`）防时序攻击。\n3. 数据库与 Redis 生产端口仅绑定内网网卡，禁止 `0.0.0.0` 公网直连。"
+  }
+]

@@ -1,0 +1,100 @@
+server:
+  port: ${BACKEND_PORT:8080}
+  tomcat:
+    # 放大连接等待队列与最大工作线程，防止 200+ 瞬时抢单脉冲触发 TCP SYN 丢包。
+    accept-count: 300
+    threads:
+      max: 250
+
+spring:
+  application:
+    name: resolveflow-backend
+  main:
+    # 同时引入 web 与 webflux（仅用 WebClient）时显式锁定为 Servlet 应用
+    web-application-type: servlet
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:resolveflow}
+    username: ${DB_USERNAME:resolveflow}
+    password: ${DB_PASSWORD:resolveflow_dev_pg_2026}
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 15000
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    validate-on-migrate: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:resolveflow_dev_redis_2026}
+      timeout: 3s
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:resolveflow}
+    password: ${RABBITMQ_PASSWORD:resolveflow_dev_mq_2026}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    listener:
+      simple:
+        acknowledge-mode: manual
+        prefetch: 10
+        default-requeue-rejected: false
+
+mybatis-plus:
+  mapper-locations: classpath*:mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    default-fetch-size: 100
+    default-statement-timeout: 15
+  global-config:
+    banner: false
+    db-config:
+      logic-delete-field: deleted
+      logic-delete-value: "true"
+      logic-not-delete-value: "false"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  tracing:
+    sampling:
+      probability: 1.0
+    propagation:
+      type: w3c
+
+resolveflow:
+  security:
+    jwt-secret: ${JWT_SECRET:resolveflow_local_dev_jwt_secret_key_must_be_32bytes_plus_2026}
+    jwt-issuer: ${JWT_ISSUER:resolveflow-auth}
+    jwt-ttl-seconds: ${JWT_TTL_SECONDS:7200}
+    internal-token: ${AI_INTERNAL_TOKEN:resolveflow_local_dev_internal_token_2026}
+  ai:
+    base-url: ${AI_SERVICE_BASE_URL:http://localhost:8000}
+    triage-enabled: ${AI_TRIAGE_ENABLED:false}
+    evolve-enabled: ${AI_EVOLVE_ENABLED:false}
+    kb-publish-enabled: ${AI_KB_PUBLISH_ENABLED:false}
+    triage-timeout-ms: 15000
+    connect-timeout-ms: 3000
+  outbox:
+    relay-fixed-delay-ms: 2000
+    batch-size: 50
+    max-retry-count: 5
+  sla:
+    scan-fixed-delay-ms: 30000
+    batch-size: 100
+  observability:
+    langfuse-base-url: ${LANGFUSE_BASE_URL:http://localhost:3000}
+  demo:
+    seed-enabled: ${DEMO_SEED_ENABLED:false}
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]"

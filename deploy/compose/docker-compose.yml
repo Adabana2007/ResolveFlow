@@ -1,0 +1,152 @@
+name: resolveflow
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    environment:
+      POSTGRES_DB: ${DB_NAME:-resolveflow}
+      POSTGRES_USER: ${DB_USERNAME:-resolveflow}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-resolveflow1234}
+      TZ: Asia/Shanghai
+    ports:
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
+    volumes:
+      - ../../data/pgsql:/var/lib/postgresql/data
+      - ./init-db:/docker-entrypoint-initdb.d:ro
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U ${DB_USERNAME:-resolveflow} -d ${DB_NAME:-resolveflow}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:8.10.2}
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --dir
+      - /data
+      - --requirepass
+      - ${REDIS_PASSWORD:-resolveflow1234}
+      - --maxmemory
+      - 384mb
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "${REDIS_HOST_PORT:-6379}:6379"
+    volumes:
+      - ../../data/redis:/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD:-resolveflow1234} --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: ${RABBITMQ_IMAGE:-rabbitmq:4.3.6-management}
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-resolveflow}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-resolveflow1234}
+    ports:
+      - "${RABBITMQ_HOST_PORT:-5672}:5672"
+      - "${RABBITMQ_MGMT_HOST_PORT:-15672}:15672"
+    volumes:
+      - ../../data/rabbitmq:/var/lib/rabbitmq
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  etcd:
+    image: ${ETCD_IMAGE:-quay.io/coreos/etcd:v3.5.18}
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "4294967296"
+      ETCD_SNAPSHOT_COUNT: "50000"
+    command: >
+      etcd -advertise-client-urls=http://etcd:2379
+      -listen-client-urls=http://0.0.0.0:2379
+      --data-dir /etcd
+    volumes:
+      - ../../data/etcd:/etcd
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  milvus-minio:
+    image: ${MILVUS_MINIO_IMAGE:-docker.m.daocloud.io/minio/minio:RELEASE.2023-03-20T20-16-18Z}
+    environment:
+      MINIO_ROOT_USER: ${MILVUS_MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MILVUS_MINIO_SECRET_KEY:-minioadmin1234}
+    command: minio server /minio_data --console-address ":9001"
+    ports:
+      - "${MILVUS_MINIO_API_HOST_PORT:-9000}:9000"
+      - "${MILVUS_MINIO_CONSOLE_HOST_PORT:-9001}:9001"
+    volumes:
+      - ../../data/milvus-minio:/minio_data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  milvus:
+    image: ${MILVUS_IMAGE:-docker.m.daocloud.io/milvusdb/milvus:v2.6.11}
+    command: ["milvus", "run", "standalone"]
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: milvus-minio:9000
+      MINIO_ACCESS_KEY_ID: ${MILVUS_MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_ACCESS_KEY: ${MILVUS_MINIO_SECRET_KEY:-minioadmin1234}
+      MINIO_BUCKET_NAME: ${MILVUS_MINIO_BUCKET:-resolveflow-milvus}
+    ports:
+      - "${MILVUS_GRPC_HOST_PORT:-19530}:19530"
+      - "${MILVUS_HTTP_HOST_PORT:-9091}:9091"
+    volumes:
+      - ../../data/milvus:/var/lib/milvus
+    mem_limit: 2g
+    depends_on:
+      etcd:
+        condition: service_healthy
+      milvus-minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  langfuse:
+    image: ${LANGFUSE_IMAGE:-langfuse/langfuse:2}
+    restart: on-failure:5
+    environment:
+      HOSTNAME: "0.0.0.0"
+      DATABASE_URL: postgresql://${DB_USERNAME:-resolveflow}:${DB_PASSWORD:-resolveflow1234}@postgres:5432/${LANGFUSE_DB_NAME:-langfuse}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-resolveflow-local-nextauth-secret-32chars}
+      NEXTAUTH_URL: http://localhost:${LANGFUSE_HOST_PORT:-3000}
+      SALT: ${LANGFUSE_SALT:-resolveflow-local-langfuse-salt-32chars}
+      TELEMETRY_ENABLED: "false"
+      LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
+    ports:
+      - "${LANGFUSE_HOST_PORT:-3000}:3000"
+    mem_limit: 768m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/public/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 30

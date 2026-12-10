@@ -1,0 +1,9 @@
+# Enforce LF line endings on scripts & SQL migrations to prevent Flyway checksum drift on Windows/Linux
+* text=auto
+*.sql text eol=lf
+*.sh text eol=lf
+*.lua text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.py text eol=lf
+*.java text eol=lf

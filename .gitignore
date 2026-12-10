@@ -1,0 +1,88 @@
+# ==============================================================================
+# ResolveFlow .gitignore — 仅上传纯源码、配置模板、测试与文档截图，严禁上传密钥与构建产物
+# ==============================================================================
+
+# 1. Environment & secrets (NEVER commit real API keys or local credentials)
+.env
+**/.env
+.env.*
+**/.env.*
+!.env.example
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+
+# 2. Local middleware volumes & runtime logs (seed docs live under ai-service/knowledge/)
+data/
+backend/data/
+logs/
+**/logs/
+*.log
+*.pid
+
+# 3. Java / Maven build outputs & JVM crash dumps
+backend/target/
+**/target/
+*.class
+*.jar
+*.war
+*.ear
+*.iml
+*.hprof
+hs_err_pid*.log
+replay_pid*.log
+backend/.idea/
+
+# 4. Python / uv / pytest / ruff / mypy caches & virtualenvs
+.venv/
+**/.venv/
+venv/
+**/venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+**/.pytest_cache/
+.mypy_cache/
+**/.mypy_cache/
+.ruff_cache/
+**/.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+ai-service/build/
+ai-service/dist/
+ai-service/pip-*/
+ai-service/pytest-of-*/
+ai-service/.piptmp/
+
+# 5. Node / Vue / Vite / pnpm caches & production bundles
+node_modules/
+**/node_modules/
+web/dist/
+web/.vite/
+web/.eslintcache
+web/*.tsbuildinfo
+*.local
+
+# 6. E2E / temporary scratch & test artifacts
+temp/
+tmp/
+playwright-report/
+test-results/
+.playwright-mcp/
+*.tmp
+*.bak
+*.swp
+*.swo
+
+# 7. IDE & OS metadata
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini

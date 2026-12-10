@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.resolveflow.mapper.TicketMapper">
+
+    <resultMap id="TicketResultMap" type="com.resolveflow.model.entity.TicketDO">
+        <id column="id" property="id"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="ticket_no" property="ticketNo"/>
+        <result column="title" property="title"/>
+        <result column="description" property="description"/>
+        <result column="error_log" property="errorLog"/>
+        <result column="creator_id" property="creatorId"/>
+        <result column="assignee_id" property="assigneeId"/>
+        <result column="skill_group_id" property="skillGroupId"/>
+        <result column="status" property="status"/>
+        <result column="priority" property="priority"/>
+        <result column="triage_payload" property="triagePayload"
+                typeHandler="com.resolveflow.common.mybatis.PgJsonbTypeHandler"/>
+        <result column="sla_response_due" property="slaResponseDue"/>
+        <result column="sla_resolve_due" property="slaResolveDue"/>
+        <result column="first_response_time" property="firstResponseTime"/>
+        <result column="resolved_time" property="resolvedTime"/>
+        <result column="closed_time" property="closedTime"/>
+        <result column="is_sla_escalated" property="slaEscalated"/>
+        <result column="version" property="version"/>
+        <result column="is_deleted" property="deleted"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="TicketColumns">
+        id, tenant_id, ticket_no, title, description, error_log,
+        creator_id, assignee_id, skill_group_id, status, priority, triage_payload,
+        sla_response_due, sla_resolve_due, first_response_time, resolved_time, closed_time,
+        is_sla_escalated, version, is_deleted, create_time, update_time
+    </sql>
+
+    <update id="claimTicketOptimistically">
+        UPDATE ticket
+        SET assignee_id         = #{assigneeId},
+            status              = 'IN_PROGRESS',
+            first_response_time = COALESCE(first_response_time, #{now}),
+            version             = version + 1,
+            update_time         = #{now}
+        WHERE id = #{ticketId}
+          AND tenant_id = #{tenantId}
+          AND status = 'PENDING_CLAIM'
+          AND assignee_id IS NULL
+          AND version = #{expectedVersion}
+          AND is_deleted = FALSE
+    </update>
+
+    <update id="transitionStatusOptimistically">
+        UPDATE ticket
+        SET status      = #{toStatus},
+            version     = version + 1,
+            update_time = #{now}
+            <if test="resolvedTime != null">
+                , resolved_time = #{resolvedTime}
+            </if>
+            <if test="closedTime != null">
+                , closed_time = #{closedTime}
+            </if>
+            <if test="clearAssignee">
+                , assignee_id = NULL
+            </if>
+        WHERE id = #{ticketId}
+          AND tenant_id = #{tenantId}
+          AND status = #{fromStatus}
+          AND version = #{expectedVersion}
+          AND is_deleted = FALSE
+    </update>
+
+    <update id="applyTriageOrDegrade">
+        UPDATE ticket
+        SET status           = 'PENDING_CLAIM',
+            priority         = COALESCE(#{priority}, priority),
+            skill_group_id   = COALESCE(#{skillGroupId}, skill_group_id),
+            triage_payload   = COALESCE(CAST(#{triagePayloadJson} AS jsonb), triage_payload),
+            sla_response_due = COALESCE(#{slaResponseDue}, sla_response_due),
+            sla_resolve_due  = COALESCE(#{slaResolveDue}, sla_resolve_due),
+            version          = version + 1,
+            update_time      = #{now}
+        WHERE id = #{ticketId}
+          AND tenant_id = #{tenantId}
+          AND status = #{expectedStatus}
+          AND is_deleted = FALSE
+    </update>
+
+    <select id="listOverdueTicketsForEscalation" resultMap="TicketResultMap">
+        SELECT <include refid="TicketColumns"/>
+        FROM ticket
+        WHERE is_deleted = FALSE
+          AND is_sla_escalated = FALSE
+          AND status IN ('PENDING_CLAIM', 'IN_PROGRESS', 'WAITING_APPROVAL')
+          AND sla_resolve_due IS NOT NULL
+          AND sla_resolve_due &lt; #{now}
+        ORDER BY sla_resolve_due ASC
+        LIMIT #{limit}
+    </select>
+
+    <update id="escalateSlaIdempotently">
+        UPDATE ticket
+        SET priority         = #{newPriority},
+            is_sla_escalated = TRUE,
+            version          = version + 1,
+            update_time      = #{now}
+        WHERE id = #{ticketId}
+          AND is_sla_escalated = FALSE
+          AND version = #{expectedVersion}
+          AND is_deleted = FALSE
+    </update>
+
+</mapper>
