@@ -79,7 +79,14 @@ class MilvusKbStore:
     def __init__(self, settings: Settings, collection_name: str | None = None) -> None:
         self._settings = settings
         self._collection_name = collection_name or settings.milvus_collection
-        self._client = MilvusClient(uri=settings.milvus_uri)
+        self._milvus_client: MilvusClient | None = None
+
+    @property
+    def _client(self) -> MilvusClient:
+        # 延迟建立 Milvus gRPC 连接，避免应用启动强依赖外部向量库在线并确保纯单测离线可执行。
+        if self._milvus_client is None:
+            self._milvus_client = MilvusClient(uri=self._settings.milvus_uri)
+        return self._milvus_client
 
     @property
     def collection_name(self) -> str:
@@ -440,4 +447,6 @@ class MilvusKbStore:
             self._client.drop_collection(self._collection_name)
 
     def close(self) -> None:
-        self._client.close()
+        if self._milvus_client is not None:
+            self._milvus_client.close()
+            self._milvus_client = None
